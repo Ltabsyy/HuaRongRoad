@@ -1,7 +1,7 @@
 //#define _WIN32_WINNT 0x0600//使用SetProcessDPIAware()
 #include <stdlib.h>
 #include <time.h>
-#include <graphics.h>
+#include "graphics.h"
 
 int difficulty = 10;
 int sideLength = 96;
@@ -661,6 +661,7 @@ HuaRongRoad 0.8
 ——优化 四分降阶着色对混淆层统一阶色
 HuaRongRoad 0.9
 ——优化 简化部分代码
+——优化 编译体积（使用新版EGE，自研EGE模块分离）
 //——新增 曼哈顿距离
 //——新增 已还原方块的滑歪抵抗
 //——新增 斜线滑动优化
