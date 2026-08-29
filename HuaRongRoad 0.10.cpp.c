@@ -1,4 +1,5 @@
 //#define _WIN32_WINNT 0x0600//使用SetProcessDPIAware()
+//#include <stdio.h>
 #include <stdlib.h>
 #include <time.h>
 #include "graphics.h"
@@ -8,11 +9,13 @@ int sideLength = 96;
 int** board = 0;
 int rZero, cZero;
 int colorStyle = 0;
+//int countStep = 0;
 
 #define heightOfChar sideLength*7/8//sideLength*7/16
 #define xOfChar sideLength/12
 #define dxOfChar heightOfChar/4//数字每缺一位时的向右偏移量
 #define yOfChar sideLength/16//sideLength*9/32
+#define SolveAnimation 100
 
 color_t color[19] = {
 	WHITE,//0
@@ -105,7 +108,17 @@ int RightNumber(int r, int c)
 {
 	return (r == difficulty-1 && c == difficulty-1) ? 0 : r*difficulty+c+1;
 }
+/*
+int RightR(int n)
+{
+	return (n == 0) ? difficulty-1 : (n-1)/difficulty;
+}
 
+int RightC(int n)
+{
+	return (n == 0) ? difficulty-1 : (n-1)%difficulty;
+}
+*/
 void DrawSelection()
 {
 	int r, c, n;
@@ -237,10 +250,10 @@ int IsSolvable()//丢丢hamburger算法
 	return n%2 == (rZero+cZero)%2;
 }
 
-void InitBoard()
+void InitBoard(int seed)
 {
 	int r, c, n;
-	srand(time(0));
+	srand(seed);
 	while(1)
 	{
 		for(r=0; r<difficulty; r++)
@@ -443,8 +456,402 @@ void Move(int rt, int ct)//移动空白块到目标位置
 			rZero = rt;
 		}
 	}
+	//countStep++;
 }
 
+void MoveChar(char direction)
+{
+	if(direction == 'W') Move(rZero-1, cZero);
+	else if(direction == 'A') Move(rZero, cZero-1);
+	else if(direction == 'S') Move(rZero+1, cZero);
+	else if(direction == 'D') Move(rZero, cZero+1);
+}
+
+void MoveString(const char* s)
+{
+	for(; *s; s++)
+	{
+		MoveChar(*s);
+		if(SolveAnimation != -1)
+		{
+			DrawBoard();
+			delay_ms(SolveAnimation);
+		}
+	}
+}
+
+int IsRestoredOrder(int prevOrder)//计算该坐标所在阶是否还原
+{
+	int r, c;
+	for(c=prevOrder; c<difficulty; c++)
+	{
+		if(board[prevOrder][c] != RightNumber(prevOrder, c)) return 0;
+	}
+	for(r=prevOrder+1; r<difficulty; r++)
+	{
+		if(board[r][prevOrder] != RightNumber(r, prevOrder)) return 0;
+	}
+	return 1;
+}
+
+int RestoredOrder()//计算已还原阶数
+{
+	int order = 0;
+	while(order < difficulty && IsRestoredOrder(order)) order++;
+	return order;
+}
+
+void MoveZeroTo(int rt, int ct, int r1, int c1, int r2, int c2, int r3, int c3)//在限制范围内移动空白块(0)
+{
+	//降阶法就近寻路，0本身应该不会越到左上还原区去，不过需要避开一些格，由参数决定
+	//(r1,c1)为左上角初步决定移动范围，(r2,c2)拓展限制，(r3,c3)为中部需要避开的单格
+	//拓展限制至多有一坐标(r2或c2)与对应的(r1,c1)不同，满足则1到2的线避开
+	int r, c;
+	static int** wall = 0;
+	static int r1cache, c1cache;
+	if(rZero == rt && cZero == ct) return;//已经在了
+	if(!wall)
+	{
+		wall =(int**) calloc(difficulty, sizeof(int*));
+		for(r=0; r<difficulty; r++)
+		{
+			wall[r] = (int*) calloc(difficulty, sizeof(int));
+		}
+		r1cache = 0;
+		c1cache = 0;
+	}
+	if(r1 != r1cache || c1 != c1cache)//r1,c1变化较少，使用缓存减少初始化
+	{
+		for(r=0; r<r1; r++)
+		{
+			for(c=0; c<difficulty; c++)
+			{
+				wall[r][c] = 1;
+			}
+		}
+		for(r=r1; r<difficulty; r++)
+		{
+			for(c=0; c<c1; c++)
+			{
+				wall[r][c] = 1;
+			}
+			for(c=c1; c<difficulty; c++)
+			{
+				wall[r][c] = 0;
+			}
+		}
+	}
+	//计算墙
+	for(r=r1; r<difficulty; r++)
+	{
+		for(c=c1; c<difficulty; c++)
+		{
+			wall[r][c] = 0;
+		}
+	}
+	if(r1 != r2 && c1 != c2);
+	else if(r1 == r2 && c1 == c2) wall[r1][c1] = 1;
+	else if(r1 == r2 && c1 != c2)//c1 < c2
+	{
+		for(c=c1; c<=c2; c++)
+		{
+			wall[r1][c] = 1;
+		}
+	}
+	else if(r1 != r2 && c1 == c2)//r1 < r2
+	{
+		for(r=r1; r<=r2; r++)
+		{
+			wall[r][c1] = 1;
+		}
+	}
+	if(r3 >= 0 && r3 < difficulty && c3 >= 0 && c3 < difficulty) wall[r3][c3] = 1;
+	//直接冲可能挡一点，还是朴素的搞从终点开始不断指向后续那一套罢(doge)
+	static int** nextR = 0;//用的多，只分配一次，顺便初始化-1，以-1表示未访问
+	static int** nextC = 0;
+	static int* queueR =(int*) calloc(difficulty*difficulty, sizeof(int));
+	static int* queueC =(int*) calloc(difficulty*difficulty, sizeof(int));
+	if(!nextR)
+	{
+		nextR =(int**) calloc(difficulty, sizeof(int*));
+		for(r=0; r<difficulty; r++)
+		{
+			nextR[r] = (int*) calloc(difficulty, sizeof(int));
+		}
+	}
+	if(!nextC)
+	{
+		nextC =(int**) calloc(difficulty, sizeof(int*));
+		for(r=0; r<difficulty; r++)
+		{
+			nextC[r] = (int*) calloc(difficulty, sizeof(int));
+		}
+	}
+	for(r=r1; r<difficulty; r++)//只需用到右下部分
+	{
+		for(c=c1; c<difficulty; c++)
+		{
+			nextR[r][c] = -1;
+			nextC[r][c] = -1;
+		}
+	}
+	//0寻路算法
+	const int dr[4] = {-1, 0, 1, 0};//WASD
+	const int dc[4] = {0, -1, 0, 1};
+	int front = 0, rear = 0, i, ra, ca;
+	queueR[rear] = rt;
+	queueC[rear] = ct;
+	rear++;//终点入队
+	while(front < rear)//队列非空
+	{
+		r = queueR[front];
+		c = queueC[front];
+		front++;//队首出队
+		if(r == rZero && c == cZero) break;//0已访问可提前退出优化性能
+		for(i=0; i<4; i++)
+		{
+			ra = r + dr[i];
+			ca = c + dc[i];
+			if(ra < r1 || ra >= difficulty || ca < c1 || ca >= difficulty) continue;//不能出界
+			if(wall[ra][ca] == 1) continue;//不能是墙
+			if(nextR[ra][ca] != -1 || nextC[ra][ca] != -1) continue;//不能已访问
+			//入队
+			nextR[ra][ca] = r;
+			nextC[ra][ca] = c;
+			queueR[rear] = ra;
+			queueC[rear] = ca;
+			rear++;
+		}
+	}
+	//移动
+	while(rZero != rt || cZero != ct)
+	{
+		//一格格移动以展示动画，其实很多时候可以两下移完
+		Move(nextR[rZero][cZero], nextC[rZero][cZero]);
+		if(SolveAnimation != -1)
+		{
+			DrawBoard();
+			delay_ms(SolveAnimation/2);
+		}
+	}
+}
+
+void MoveNumberTo(int n, int r1, int c1, int r2, int c2, int rnt, int cnt)//在限制范围内移动数字
+{
+	//搜索数字位置
+	int rn, cn, dr, dc;
+	for(rn=0; rn<difficulty; rn++)
+	{
+		for(cn=0; cn<difficulty; cn++)
+		{
+			if(board[rn][cn] == n) break;
+		}
+		if(board[rn][cn] == n) break;
+	}
+	while(1)
+	{
+		//数字寻路算法，决定数字到目的地的移动方向
+		dr = rnt-rn;
+		dc = cnt-cn;
+		if(dr == 0 && dc == 0) break;//判断已到
+		if(dr != 0 && dc != 0)//存在2方向，必须避开已还原块，后优先选择更长的方向
+		{
+			//避障方向处理
+			/*if(r1 == r2 && c1 == c2)//需要避开格
+			{
+				//暂时没遇到需要处理的情况
+			}
+			else if(r1 == r2 && c1 != c2)
+			{
+				
+			}
+			else if(r1 != r2 && c1 == c2)
+			{
+				
+			}*/
+			if(dr > dc) dc = 0;
+			else if(dr < dc) dr = 0;
+			else//长度相等，暂且按行
+			{
+				dc = 0;
+			}
+		}
+		//单方向，降阶法不可能存在已还原块阻挡
+		if(dr == 0);//dr,dc取符号
+		else if(dr > 0) dr = 1;
+		else if(dr < 0) dr = -1;
+		if(dc == 0);
+		else if(dc > 0) dc = 1;
+		else if(dc < 0) dc = -1;
+		//0寻路到数字的该方向
+		MoveZeroTo(rn+dr, cn+dc, r1, c1, r2, c2, rn, cn);
+		if(SolveAnimation != -1)//MoveZeroTo已有动画，此处仅加强节奏感
+		{
+			//DrawBoard();
+			delay_ms(SolveAnimation);
+		}
+		//0移向数字以移动
+		Move(rZero-dr, cZero-dc);
+		if(SolveAnimation != -1)
+		{
+			DrawBoard();
+			delay_ms(SolveAnimation);
+		}
+		//更新数字位置
+		rn += dr;
+		cn += dc;
+	}
+}
+
+void ReduceOrder(int order)//降阶算法，降阶一次
+{
+	if(order >= difficulty-1 || order < 0) return;//不可能只剩一个空白块没还原
+	else if(order == difficulty-2)//2阶
+	{
+		//回旋，实际表现为将左上数字还原并使空白块居于右下
+		MoveNumberTo(RightNumber(order, order), order, order, -1, -1, order, order);
+		MoveZeroTo(difficulty-1, difficulty-1, order, order, -1, -1, order, order);
+	}
+	else//3阶及以上
+	{
+		int r, c;
+		/*还原行，已知
+		替换法：
+		先不归位倒数第二格，而是最后一格归到倒数第二格的位置，
+		然后倒数第二格被带到该位置下方，然后空格在此处回旋即可归位
+		但如果倒数第二格在最后一格就没法带出
+		让位法：
+		让行首往前下垂一格，给出行尾空间，带块归入，再空格从行尾移到行首，使整行归位
+		不过行首的下垂可能需要避障的考虑更多
+		参考下来，选择决策：
+		先还原1~n-2，然后n到n-1的位置；
+		如果n-1不在n的位置，n-1到该位置下方，0到n，然后AS；
+		否则0到n下方，WDSSAAWWDSDWAAS
+		注意可能原本n-1不在n的位置，而0在n的位置，一动就在了*/
+		for(c=order; c<difficulty-2; c++)
+		{
+			MoveNumberTo(RightNumber(order, c), order, order, order, c-1, order, c);//避开还原格
+		}
+		if(board[order][difficulty-2] == RightNumber(order, difficulty-2)
+			&& board[order][difficulty-1] == RightNumber(order, difficulty-1));//可能最后2格已自然还原，不多动
+		else
+		{
+			MoveNumberTo(RightNumber(order, difficulty-1), order, order, order, difficulty-3, order, difficulty-2);
+			if(board[order][difficulty-1] == 0 && board[order+1][difficulty-1] == RightNumber(order, difficulty-2))
+			{
+				MoveString("S");//0被堵角，先下来，使用String版启用动画
+			}
+			if(board[order][difficulty-1] != RightNumber(order, difficulty-2))
+			{
+				MoveNumberTo(RightNumber(order, difficulty-2), order, order, order, difficulty-2, order+1, difficulty-2);//不能直接多避1行，因为0可能在
+				MoveZeroTo(order, difficulty-1, order, order, order, difficulty-2, order+1, difficulty-2);//避开那个数字
+				MoveString("AS");
+			}
+			else
+			{
+				MoveZeroTo(order+1, difficulty-2, order+1, order, -1, -1, -1, -1);
+				MoveString("WDSSAAWWDSDWAAS");
+			}
+		}
+		//还原列
+		if(order == difficulty-3)//最后2*3左列特殊处理
+		{
+			/*降阶在最后2*3区域，左列的还原可能卡住，需要将中上方块移入左下且不影响已还原方块。
+			此时将空格置于中下位置，沿3*3区域顺时针旋转一圈，再上移再右移，再逆时针转一圈即可。*/
+			//还原上方块
+			MoveNumberTo(RightNumber(difficulty-2, order), order+1, order, -1, -1, difficulty-2, order);//可以多屏蔽1行
+			if(board[difficulty-1][order] == 0 && board[difficulty-1][order+1] == RightNumber(difficulty-1, order))
+			{
+				MoveString("D");//0被堵角，先出来
+			}
+			if(board[difficulty-1][order] != RightNumber(difficulty-1, order))//下方块未自然还原
+			{
+				//下方块移到中上，0到中下
+				MoveNumberTo(RightNumber(difficulty-1, order), order+1, order, order+1, order, difficulty-2, order+1);
+				MoveZeroTo(difficulty-1, order+1, order+1, order, order+1, order, difficulty-2, order+1);
+				MoveString("AWWDDSSAWDWAASSD");
+			}
+		}
+		else
+		{
+			//大致对称逻辑，不过需避开上行
+			for(r=order+1; r<difficulty-2; r++)//行时已还原一格
+			{
+				MoveNumberTo(RightNumber(r, order), order+1, order, r-1, order, r, order);
+			}
+			if(board[difficulty-2][order] == RightNumber(difficulty-2, order)
+				&& board[difficulty-1][order] == RightNumber(difficulty-1, order));
+			else
+			{
+				MoveNumberTo(RightNumber(difficulty-1, order), order+1, order, difficulty-3, order, difficulty-2, order);
+				if(board[difficulty-1][order] == 0 && board[difficulty-1][order+1] == RightNumber(difficulty-2, order))
+				{
+					MoveString("D");//0被堵角，先出来
+				}
+				if(board[difficulty-1][order] != RightNumber(difficulty-2, order))
+				{
+					MoveNumberTo(RightNumber(difficulty-2, order), order+1, order, difficulty-2, order, difficulty-2, order+1);
+					MoveZeroTo(difficulty-1, order, order+1, order, difficulty-2, order, difficulty-2, order+1);
+					MoveString("WD");
+				}
+				else
+				{
+					MoveZeroTo(difficulty-2, order+1, order+1, order+1, -1, -1, -1, -1);
+					MoveString("ASDDWWAASDSAWWD");
+				}
+			}
+		}
+	}
+}
+
+void ReducedOrderSolveStep()//降阶法降阶一次
+{
+	ReduceOrder(RestoredOrder());
+}
+
+void ReducedOrderSolve()//降阶法求解
+{
+	int restoredOrder = RestoredOrder();
+	for(; restoredOrder < difficulty; restoredOrder++)
+	{
+		ReduceOrder(restoredOrder);
+	}
+}
+/*
+void RowFirstSolve()//层先法求解
+{
+	int r, c;
+	for(r=0; r<difficulty-3; r++)//剩3行
+	{
+		for(c=0; c<difficulty-2; c++)
+		{
+			MoveNumberTo(RightNumber(r, c), r, 0, r, c-1, r, c);//避开还原格
+		}
+		if(board[r][difficulty-2] == RightNumber(r, difficulty-2)
+			&& board[r][difficulty-1] == RightNumber(r, difficulty-1));//可能最后2格已自然还原，不多动
+		else
+		{
+			MoveNumberTo(RightNumber(r, difficulty-1), r, 0, r, difficulty-3, r, difficulty-2);
+			if(board[r][difficulty-1] == 0 && board[r+1][difficulty-1] == RightNumber(r, difficulty-2))
+			{
+				MoveString("S");//0被堵角，先下来
+			}
+			if(board[r][difficulty-1] != RightNumber(r, difficulty-2))
+			{
+				MoveNumberTo(RightNumber(r, difficulty-2), r, 0, r, difficulty-2, r+1, difficulty-2);//不能直接多避1行，因为0可能在
+				MoveZeroTo(r, difficulty-1, r, 0, r, difficulty-2, r+1, difficulty-2);//避开那个数字
+				MoveString("AS");
+			}
+			else
+			{
+				MoveZeroTo(r+1, difficulty-2, r+1, 0, -1, -1, -1, -1);
+				MoveString("WDSSAAWWDSDWAAS");
+			}
+		}
+	}
+	ReducedOrderSolve();//最后3行降阶
+}
+*/
 int main()
 {
 	int r, c, t0, t1;
@@ -514,7 +921,16 @@ int main()
 	{
 		board[r] = (int*) calloc(difficulty, sizeof(int));
 	}
-	InitBoard();
+	/*t0 = time(0);//测试求解start
+	for(r=0, c=0; r<10000; r++)
+	{
+		InitBoard(r);
+		ReducedOrderSolve();
+		//RowFirstSolve();
+		if(CheckEnd()) c++;
+	}
+	printf("%d阶 %d局胜%d 步数%d 用时%d", difficulty, r, c, countStep, time(0)-t0);*///测试求解end
+	InitBoard(time(0));
 	InitWindow(1);
 	DrawBoard();
 	isMoving = moveLock;
@@ -557,15 +973,12 @@ int main()
 			{
 				if(keyMsg.key == 'W' || keyMsg.key == 'A' || keyMsg.key == 'S' || keyMsg.key == 'D')//移动
 				{
-					if(keyMsg.key == 'W') Move(rZero-1, cZero);
-					else if(keyMsg.key == 'A') Move(rZero, cZero-1);
-					else if(keyMsg.key == 'S') Move(rZero+1, cZero);
-					else if(keyMsg.key == 'D') Move(rZero, cZero+1);
+					MoveChar(keyMsg.key);
 					isMoved = 1;
 				}
 				else if(keyMsg.key == 'R')
 				{
-					InitBoard();
+					InitBoard(time(0));
 					DrawBoard();
 					t0 = clock();
 					isEnd = 0;
@@ -578,6 +991,17 @@ int main()
 				else if(keyMsg.key == 'C')
 				{
 					colorStyle = (colorStyle+1)%4;
+					isMoved = 1;
+				}
+				else if(keyMsg.key == '\t')
+				{
+					ReducedOrderSolveStep();
+					isMoved = 1;
+				}
+				else if(keyMsg.key == 'G')
+				{
+					ReducedOrderSolve();
+					//RowFirstSolve();
 					isMoved = 1;
 				}
 			}
@@ -662,6 +1086,8 @@ HuaRongRoad 0.8
 HuaRongRoad 0.9
 ——优化 简化部分代码
 ——优化 编译体积（使用新版EGE，自研EGE模块分离）
+HuaRongRoad 0.10
+——新增 按Tab降一阶，按G自动解完
 //——新增 曼哈顿距离
 //——新增 已还原方块的滑歪抵抗
 //——新增 斜线滑动优化
