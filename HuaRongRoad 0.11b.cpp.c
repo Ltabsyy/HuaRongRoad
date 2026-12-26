@@ -3,6 +3,17 @@
 #include <stdlib.h>
 #include <time.h>
 #include "graphics.h"
+#include "native_desktop.hpp"
+
+// Windows clock() is already in milliseconds; on native Unix use EGE's
+// high-resolution elapsed clock (seconds) rather than process CPU ticks.
+static int game_clock_ms() {
+#ifdef _WIN32
+    return static_cast<int>(clock());
+#else
+    return static_cast<int>(ege::fclock() * 1000.0);
+#endif
+}
 
 int difficulty = 10;
 int sideLength = 96;
@@ -162,6 +173,7 @@ void DrawBoard()
 void InitWindow(int mode)
 {
 	int screenHeight, screenWidth;
+#ifdef _WIN32
 	DEVMODE dm;
 	dm.dmSize = sizeof(DEVMODE);
 	if(EnumDisplaySettings(NULL, ENUM_CURRENT_SETTINGS, &dm) == 0)//无法获取显示屏分辨率
@@ -174,6 +186,13 @@ void InitWindow(int mode)
 		screenWidth = dm.dmPelsWidth;
 		screenHeight = dm.dmPelsHeight;
 	}
+#else
+	if (!native_desktop::screen_size(screenWidth, screenHeight))
+	{
+		fprintf(stderr, "Cannot determine the native desktop size. Run in a graphical session.\n");
+		exit(EXIT_FAILURE);
+	}
+#endif
 	if(mode == 0)
 	{
 		if(screenHeight >= 2160) sideLength = 192;
@@ -181,7 +200,9 @@ void InitWindow(int mode)
 		else if(screenHeight >= 1080) sideLength = 96;
 		else sideLength = 72;
 		setcaption("HuaRong Road");
+#ifdef _WIN32
 		SetProcessDPIAware();
+#endif
 		//3 4 5 6
 		//7 8 9 10
 		initgraph(sideLength*4, sideLength*2, INIT_RENDERMANUAL);
@@ -218,12 +239,16 @@ void Resize(char mode)//调整显示大小
 
 int CapsLk()
 {
+#ifdef _WIN32
 	BYTE lpKeyState[256];
 	if(GetKeyboardState(lpKeyState))
 	{
 		return lpKeyState[VK_CAPITAL];
 	}
 	else return 0;
+#else
+	return native_desktop::caps_lock() ? 1 : 0;
+#endif
 }
 
 int IsSolvable()//丢丢hamburger算法
@@ -942,7 +967,7 @@ int main()
 	InitWindow(1);
 	DrawBoard();
 	isMoving = moveLock;
-	t0 = clock();
+	t0 = game_clock_ms();
 	while(1)
 	{
 		while(mousemsg())
@@ -988,7 +1013,7 @@ int main()
 				{
 					InitBoard(time(0));
 					DrawBoard();
-					t0 = clock();
+					t0 = game_clock_ms();
 					isEnd = 0;
 				}
 				else if(keyMsg.key == key_capslock)
@@ -1023,7 +1048,7 @@ int main()
 				//游戏结束时显示用时，并且可以继续移动，归位时总显示第一次用时，调整显示大小后用时消失
 				if(isEnd == 0)
 				{
-					t1 = clock();
+					t1 = game_clock_ms();
 					isEnd = 1;
 					delay_ms(1000);
 				}
