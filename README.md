@@ -27,3 +27,16 @@
 7.胜利后在空白块位置显示用时，仍可继续游戏，但胜利后总是显示第一次胜利的用时（0.3起）
 
 8.按Tab降一阶，按G自动解完（0.10起）
+
+## XEGE Native 构建（macOS / Linux）
+
+使用已解压的 XEGE 26.12 Native SDK、CMake 3.20+ 与 C++17 编译器。
+macOS 使用 AppleClang（Intel / Apple Silicon）；Linux 使用 GCC 或 Clang、Cairo 与 X11 开发库（Debian/Ubuntu：`libcairo2-dev libx11-dev pkg-config`）。
+Linux 需原生 X11 或 XWayland 图形会话；无需 Wine、MinGW 交叉工具链。
+
+```sh
+cmake -S . -B build -DEGE_SDK_DIR=/path/to/ege-26.12.0 -DCMAKE_BUILD_TYPE=Release
+cmake --build build --parallel
+```
+
+在 `build` 目录中运行生成的程序（例如 `./build/HuaRongRoad`）。Windows 原有编译方式、DPI 初始化和游戏交互均保留。
