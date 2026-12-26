@@ -189,8 +189,8 @@ void InitWindow(int mode)
 #else
 	if (!native_desktop::screen_size(screenWidth, screenHeight))
 	{
-		screenWidth = 1920;
-		screenHeight = 1080;
+		fprintf(stderr, "Cannot determine the native desktop size. Run in a graphical session.\n");
+		exit(EXIT_FAILURE);
 	}
 #endif
 	if(mode == 0)
